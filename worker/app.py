@@ -4,6 +4,7 @@ import sys
 from google.cloud import pubsub_v1, bigquery
 import requests
 import psycopg2  # example DB client
+from google.cloud import storage
 
 # ---------High‑level flow---------
 
@@ -20,18 +21,40 @@ def get_db_connection():
         port=int(os.getenv("PGPORT", "5432")),
     )
 
-def call_api(payload):
-    resp = requests.post("https://localhost:8500/api", json=payload, timeout=10)
-    resp.raise_for_status()
-    return resp.json()
+def getfile(bucket_name, blob_name):
+    """Write and read a blob from GCS using file-like IO"""
+    # The ID of your GCS bucket
+    # bucket_name = "your-bucket-name"
+
+    # The ID of your new GCS object
+    # blob_name = "storage-object-name"
+
+    storage_client = storage.Client()
+    bucket = storage_client.bucket(bucket_name)
+    blob = bucket.blob(blob_name)
+    return blob
+    # Mode can be specified as wb/rb for bytes mode.
+    # See: https://docs.python.org/3/library/io.html
+
+    # with blob.open("r") as f:
+    #     print(f.read())
+
+def call_api(retentionbucket, filename):
+    filepath = getfile(retentionbucket, filename)
+    with open(filepath, 'rb') as f:
+        files = {'file1': f}  # 'file' = field name expected by API
+        resp = requests.post("https://localhost:8005/saveaudio", files=files, timeout=10)
+        resp.raise_for_status()
+        return resp.json()
 
 def callBQ():
      #2. run BigQuery
-    query = f"SELECT id, col1, col2 FROM `project.dataset.table` WHERE some_col = @param"
-    job_config = bigquery.QueryJobConfig(
-        query_parameters=[bigquery.ScalarQueryParameter("param", "STRING", params)]
-    )
-    query_job = bq_client.query(query, job_config=job_config)
+    query = f"SELECT id FROM `project.dataset.table`"
+    job_config=None
+    # job_config = bigquery.QueryJobConfig(
+    #     query_parameters=[bigquery.ScalarQueryParameter("param", "STRING", params)]
+    # )
+    query_job = bq_client.query(query) #, job_config=job_config
     rows = query_job.result()  # iterator over rows
 
 def save_result(conn, item_id, result):
@@ -47,7 +70,6 @@ def publish_message(publisher, topic_path, payload: dict):
     data = json.dumps(payload).encode("utf-8")
     future = publisher.publish(topic_path, data)
     future.result()
-
 
 def main():
 
@@ -68,6 +90,9 @@ def main():
 
         # 5. When loop is done, app can stop
         print("All items processed, exiting.")
+    except Exception as e:
+        print(f"Error: {e}")
+        return []
     finally:
         conn.close()
 
